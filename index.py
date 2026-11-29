@@ -658,6 +658,7 @@ async def student_login(login_data: StudentLogin):
 
 class TestRequest(BaseModel):
     topics: list[str]
+    class_name: str = ""
 
 @app.post("/api/generate-test")
 async def generate_test(req: TestRequest):
@@ -666,10 +667,21 @@ async def generate_test(req: TestRequest):
     try:
         all_problems = []
         seen_equations = set() # <--- This prevents duplicates
-        
+
         for topic in req.topics:
             clean_topic = topic.strip() if topic else ""
-            response = supabase.table("problems").select("*").eq("topic", clean_topic).execute()
+            
+            # 1. Start the query
+            query = supabase.table("problems").select("*").eq("topic", clean_topic)
+            
+            # 2. Add the class filter if it was provided
+            if req.class_name:
+                # ilike makes it case-insensitive and matches partial strings (e.g. "MYP1")
+                query = query.ilike("unit_name", f"%{req.class_name}%")
+                
+            # 3. Execute
+            response = query.execute()
+            
             if response.data:
                 for prob in response.data:
                     eq = prob.get("equation", "")
@@ -677,7 +689,7 @@ async def generate_test(req: TestRequest):
                     if eq not in seen_equations:
                         all_problems.append(prob)
                         seen_equations.add(eq)
-        
+
         import random
         random.shuffle(all_problems)
         return all_problems[:10] # Return up to 10 unique questions
