@@ -665,38 +665,30 @@ async def generate_test(req: TestRequest):
     if not supabase:
         return []
     try:
-        all_problems = []
-        seen_equations = set() # <--- This prevents duplicates
+        # 1. Fetch all problems matching the selected topics
+        response = supabase.table("problems").select("*").in_("topic", req.topics).execute()
+        
+        if not response.data:
+            return []
 
-        for topic in req.topics:
-            clean_topic = topic.strip() if topic else ""
-            
-            # 1. Start the query
-            query = supabase.table("problems").select("*").eq("topic", clean_topic)
-            
-            # 2. Add the class filter if it was provided
-            if req.class_name:
-                # ilike makes it case-insensitive and matches partial strings (e.g. "MYP1")
-                query = query.ilike("unit_name", f"%{req.class_name}%")
-                
-            # 3. Execute
-            response = query.execute()
-            
-            if response.data:
-                for prob in response.data:
-                    eq = prob.get("equation", "")
-                    # Only add if we haven't seen this exact equation yet
-                    if eq not in seen_equations:
-                        all_problems.append(prob)
-                        seen_equations.add(eq)
-
+        # 2. Deduplicate by equation
         import random
-        random.shuffle(all_problems)
-        return all_problems[:10] # Return up to 10 unique questions
+        seen_equations = set()
+        unique_problems = []
+        for prob in response.data:
+            eq = prob.get("equation", "")
+            if eq not in seen_equations:
+                unique_problems.append(prob)
+                seen_equations.add(eq)
+
+        # 3. Shuffle and return up to 10
+        random.shuffle(unique_problems)
+        return unique_problems[:10]
+        
     except Exception as e:
         print(f"Error generating test: {e}")
-        return [] 
-        
+        return []
+    
 @app.get("/api/students")
 async def get_all_students():
     if not supabase:
