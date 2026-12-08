@@ -310,32 +310,31 @@ async def get_class_roster():
         # Group the data by student
         roster_stats = {}
         for row in data:
-            sid = row.get("student_id")
+            sid = str(row.get("student_id")) # Ensure it's a string to match frontend IDs
             if not sid:
                 continue
                 
             if sid not in roster_stats:
                 roster_stats[sid] = {
                     "student_id": sid,
-                    "total_attempts": 0,
-                    "correct_attempts": 0,
-                    "latest_misconception": None
+                    "live_attempts": 0,   # RENAMED to match frontend
+                    "live_correct": 0,    # RENAMED to match frontend
+                    "latest_misconception": None # RENAMED to match frontend
                 }
             
-            roster_stats[sid]["total_attempts"] += 1
+            roster_stats[sid]["live_attempts"] += 1
             if row.get("is_correct"):
-                roster_stats[sid]["correct_attempts"] += 1
+                roster_stats[sid]["live_correct"] += 1
             elif row.get("misconception_tag"):
                 # Keep track of the most recent misconception
-                roster_stats[sid]["latest_misconception"] = row.get("misconception_tag")
+                roster_stats[sid]["flag"] = row.get("misconception_tag")
 
         # Convert dictionary to a list for the frontend
         return list(roster_stats.values())
         
     except Exception as e:
         print(f"Roster Fetch Error: {e}")
-        return []
-class GenerateRequest(BaseModel):
+        return []class GenerateRequest(BaseModel):
     topic: str
     criteria_focus: str = "Auto" 
 
