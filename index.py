@@ -310,16 +310,16 @@ async def get_class_roster():
         # Group the data by student
         roster_stats = {}
         for row in data:
-            sid = str(row.get("student_id")) # Ensure it's a string to match frontend IDs
+            sid = str(row.get("student_id"))
             if not sid:
                 continue
                 
             if sid not in roster_stats:
                 roster_stats[sid] = {
                     "student_id": sid,
-                    "live_attempts": 0,   # RENAMED to match frontend
-                    "live_correct": 0,    # RENAMED to match frontend
-                    "latest_misconception": None # RENAMED to match frontend
+                    "total_attempts": 0,     # <--- Keep it as total_attempts
+                    "correct_attempts": 0,   # <--- Keep it as correct_attempts
+                    "latest_misconception": None # <--- Keep it as latest_misconception
                 }
             
             roster_stats[sid]["live_attempts"] += 1
