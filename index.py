@@ -303,39 +303,35 @@ async def get_class_roster():
         return []
         
     try:
-        # Fetch all submissions
         response = supabase.table("student_submissions").select("*").execute()
         data = response.data or []
 
-        # Group the data by student
         roster_stats = {}
         for row in data:
             sid = str(row.get("student_id"))
-            if not sid:
+            if not sid or sid == "None":
                 continue
                 
             if sid not in roster_stats:
                 roster_stats[sid] = {
                     "student_id": sid,
-                    "total_attempts": 0,     # <--- Keep it as total_attempts
-                    "correct_attempts": 0,   # <--- Keep it as correct_attempts
-                    "latest_misconception": None # <--- Keep it as latest_misconception
+                    "total_attempts": 0,
+                    "correct_attempts": 0,
+                    "latest_misconception": None
                 }
             
-            roster_stats[sid]["live_attempts"] += 1
+            # USE THE EXACT SAME KEYS HERE
+            roster_stats[sid]["total_attempts"] += 1
             if row.get("is_correct"):
-                roster_stats[sid]["live_correct"] += 1
+                roster_stats[sid]["correct_attempts"] += 1
             elif row.get("misconception_tag"):
-                # Keep track of the most recent misconception
-                roster_stats[sid]["flag"] = row.get("misconception_tag")
+                roster_stats[sid]["latest_misconception"] = row.get("misconception_tag")
 
-        # Convert dictionary to a list for the frontend
         return list(roster_stats.values())
         
     except Exception as e:
         print(f"Roster Fetch Error: {e}")
-        return []
-        
+        return []        
 class GenerateRequest(BaseModel):
     topic: str
     criteria_focus: str = "Auto" 
