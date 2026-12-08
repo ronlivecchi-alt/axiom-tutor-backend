@@ -422,6 +422,7 @@ The JSON must have exactly these keys:
     except Exception as e:
         print(f"Generation error: {e}")
         return {"error": str(e)}
+        
 @app.post("/api/upload-material")
 async def upload_material(topic: str = Form(...), file: UploadFile = File(...)):
     if not supabase:
@@ -719,4 +720,17 @@ async def get_all_students():
         return students
     except Exception as e:
         print(f"Error fetching students: {e}")
+        return []
+
+@app.get("/api/classes")
+async def get_classes():
+    if not supabase:
+        return []
+    try:
+        response = supabase.table("students").select("class_code").execute()
+        # Extract unique class codes, ignoring empty ones
+        classes = list(set([row["class_code"] for row in response.data if row.get("class_code")]))
+        return sorted(classes)
+    except Exception as e:
+        print(f"Error fetching classes: {e}")
         return []
