@@ -694,59 +694,32 @@ async def get_all_students():
     if not supabase:
         return []
     try:
-        response = supabase.table("students").select("*").execute()
-        return response.data or []
+        # 1. Fetch all students
+        students_res = supabase.table("students").select("*").execute()
+        students = students_res.data or []
+
+        # 2. Fetch all submissions (just the columns we need to keep it fast)
+        subs_res = supabase.table("student_submissions").select("student_id", "is_correct").execute()
+        submissions = subs_res.data or []
+
+        # 3. Calculate total attempts and correct answers per student
+        stats = {}
+        for sub in submissions:
+            sid = str(sub.get("student_id"))
+            if sid not in stats:
+                stats[sid] = {"attempts": 0, "correct": 0}
+            
+            stats[sid]["attempts"] += 1
+            if sub.get("is_correct"):
+                stats[sid]["correct"] += 1
+
+        # 4. Attach the stats to each student's data
+        for s in students:
+            sid = str(s.get("id"))
+            s["live_attempts"] = stats.get(sid, {}).get("attempts", 0)
+            s["live_correct"] = stats.get(sid, {}).get("correct", 0)
+
+        return students
     except Exception as e:
         print(f"Error fetching students: {e}")
         return []
-
-@app.get("/api/classes")
-async def get_classes():
-    if not supabase:
-        return []
-    try:
-        response = supabase.table("students").select("class_code").execute()
-        # Extract unique class codes, ignoring empty ones
-        classes = list(set([row["class_code"] for row in response.data if row.get("class_code")]))
-        return sorted(classes)
-    except Exception as e:
-        print(f"Error fetching classes: {e}")
-        return []
-
-@app.get("/api/chat-logs/{student_id}")
-async def get_chat_logs(student_id: str):
-    if not supabase:
-        return []
-    try:
-        response = supabase.table("chat_logs").select("*").eq("student_id", student_id).order("created_at").execute()
-        return response.data or []
-    except Exception as e:
-        print(f"Error fetching chat logs: {e}")
-        return []
-
-@app.get("/api/reports/{student_id}")
-async def get_student_report(student_id: str):
-    if not supabase:
-        return {"error": "Database not connected"}
-    try:
-        # Fetch all submissions for this student
-        response = supabase.table("student_submissions").select("*").eq("student_id", student_id).execute()
-        submissions = response.data or []
-
-        total_attempts = len(submissions)
-        correct_count = sum(1 for s in submissions if s.get("is_correct"))
-        accuracy = round((correct_count / total_attempts) * 100) if total_attempts > 0 else 0
-
-        # Find the most common misconception tag
-        misconceptions = [s.get("misconception_tag") for s in submissions if s.get("misconception_tag")]
-        top_misconception = max(set(misconceptions), key=misconceptions.count) if misconceptions else "None"
-
-        return {
-            "total_attempts": total_attempts,
-            "correct_count": correct_count,
-            "accuracy": accuracy,
-            "top_misconception": top_misconception
-        }
-    except Exception as e:
-        print(f"Error generating report: {e}")
-        return {"error": str(e)}
