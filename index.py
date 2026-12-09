@@ -734,3 +734,63 @@ async def get_classes():
     except Exception as e:
         print(f"Error fetching classes: {e}")
         return []
+
+@app.get("/api/dashboard/{class_name}")
+async def get_class_dashboard(class_name: str):
+    if not supabase:
+        return {}
+    try:
+        # 1. Fetch students in this class
+        students_res = supabase.table("students").select("id").eq("class_code", class_name).execute()
+        student_ids = [str(s["id"]) for s in students_res.data]
+        
+        if not student_ids:
+            return {"error": "No students found"}
+
+        # 2. Fetch all submissions for these students
+        subs_res = supabase.table("student_submissions").select("*").in_("student_id", student_ids).execute()
+        subs = subs_res.data or []
+
+        if not subs:
+            return {"total_attempts": 0, "accuracy": 0, "top_misconception": "None yet", "at_risk": 0, "misconceptions": {}}
+
+        total_attempts = len(subs)
+        correct_count = sum(1 for s in subs if s.get("is_correct"))
+        accuracy = round((correct_count / total_attempts) * 100) if total_attempts > 0 else 0
+
+        # 3. Calculate misconceptions
+        misconception_counts = {}
+        for s in subs:
+            tag = s.get("misconception_tag")
+            if tag:
+                misconception_counts[tag] = misconception_counts.get(tag, 0) + 1
+
+        # Sort and get top misconception
+        sorted_misconceptions = dict(sorted(misconception_counts.items(), key=lambda item: item[1], reverse=True))
+        top_misconception = list(sorted_misconceptions.keys())[0] if sorted_misconceptions else "None"
+
+        # 4. Calculate students at risk (<40% accuracy)
+        student_stats = {}
+        for s in subs:
+            sid = str(s.get("student_id"))
+            if sid not in student_stats:
+                student_stats[sid] = {"attempts": 0, "correct": 0}
+            student_stats[sid]["attempts"] += 1
+            if s.get("is_correct"):
+                student_stats[sid]["correct"] += 1
+
+        at_risk = 0
+        for stats in student_stats.values():
+            if stats["attempts"] > 0 and (stats["correct"] / stats["attempts"]) < 0.4:
+                at_risk += 1
+
+        return {
+            "total_attempts": total_attempts,
+            "accuracy": accuracy,
+            "top_misconception": top_misconception,
+            "at_risk": at_risk,
+            "misconceptions": sorted_misconceptions
+        }
+    except Exception as e:
+        print(f"Dashboard Fetch Error: {e}")
+        return {}
