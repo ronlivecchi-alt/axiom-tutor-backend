@@ -740,18 +740,27 @@ async def get_class_dashboard(class_name: str):
     if not supabase:
         return {}
     try:
-        # 1. Fetch students in this class
-        students_res = supabase.table("students").select("id").eq("class_code", class_name).execute()
-        student_ids = [str(s["id"]) for s in students_res.data]
+        print(f"--- DASHBOARD REQUEST: {class_name} ---")
         
-        if not student_ids:
+        # 1. Fetch students in this class
+        # Using ilike for partial matching just in case the frontend sends "MYP2 - Math"
+        students_res = supabase.table("students").select("id").ilike("class_code", f"%{class_name}%").execute()
+        
+        if not students_res.data:
+            print(f"FAILED: No students found for {class_name}")
             return {"error": "No students found"}
+
+        # Do NOT convert to string. Pass the raw IDs to avoid type mismatch.
+        student_ids = [s["id"] for s in students_res.data]
+        print(f"Found {len(student_ids)} students. IDs: {student_ids}")
 
         # 2. Fetch all submissions for these students
         subs_res = supabase.table("student_submissions").select("*").in_("student_id", student_ids).execute()
         subs = subs_res.data or []
+        print(f"Found {len(subs)} submissions for these students.")
 
         if not subs:
+            print(f"No submissions found for {class_name}")
             return {"total_attempts": 0, "accuracy": 0, "top_misconception": "None yet", "at_risk": 0, "misconceptions": {}}
 
         total_attempts = len(subs)
@@ -765,14 +774,13 @@ async def get_class_dashboard(class_name: str):
             if tag:
                 misconception_counts[tag] = misconception_counts.get(tag, 0) + 1
 
-        # Sort and get top misconception
         sorted_misconceptions = dict(sorted(misconception_counts.items(), key=lambda item: item[1], reverse=True))
         top_misconception = list(sorted_misconceptions.keys())[0] if sorted_misconceptions else "None"
 
         # 4. Calculate students at risk (<40% accuracy)
         student_stats = {}
         for s in subs:
-            sid = str(s.get("student_id"))
+            sid = s.get("student_id") # Keep raw type
             if sid not in student_stats:
                 student_stats[sid] = {"attempts": 0, "correct": 0}
             student_stats[sid]["attempts"] += 1
