@@ -8,7 +8,7 @@ from google import genai
 import io
 from fastapi import UploadFile, File, Form
 from pypdf import PdfReader
-from typing import List/Optional
+from typing import List, Optional
 
 # 1. Initialize FastAPI app FIRST
 app = FastAPI()
