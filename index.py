@@ -8,6 +8,7 @@ from google import genai
 import io
 from fastapi import UploadFile, File, Form
 from pypdf import PdfReader
+from typing import List/Optional
 
 # 1. Initialize FastAPI app FIRST
 app = FastAPI()
@@ -801,4 +802,89 @@ async def get_class_dashboard(class_name: str):
         }
     except Exception as e:
         print(f"Dashboard Fetch Error: {e}")
+        return {}
+    
+class HomeworkAssignRequest(BaseModel):
+    class_code: str
+    title: str
+    topic: str
+    problem_ids: List[int]
+
+
+@app.post("/api/homework/assign")
+async def assign_homework(req: HomeworkAssignRequest):
+    if not supabase:
+        return {"error": "Database not ready"}
+    try:
+        res = supabase.table("homework_assignments").insert({
+            "class_code": req.class_code,
+            "title": req.title,
+            "topic": req.topic,
+            "problem_ids": req.problem_ids,
+            "active": True
+        }).execute()
+        return {"message": "Homework assigned!", "assignment": res.data[0] if res.data else None}
+    except Exception as e:
+        print(f"Assign homework error: {e}")
+        return {"error": str(e)}
+
+
+@app.get("/api/homework/class/{class_code}")
+async def get_class_homework(class_code: str):
+    if not supabase:
+        return []
+    try:
+        res = supabase.table("homework_assignments").select("*").eq("class_code", class_code).eq("active", True).order("created_at", desc=True).execute()
+        return res.data or []
+    except Exception as e:
+        print(f"Get class homework error: {e}")
+        return []
+
+
+@app.get("/api/homework/{assignment_id}")
+async def get_homework_assignment(assignment_id: int):
+    if not supabase:
+        return {"error": "Database not ready"}
+    try:
+        ares = supabase.table("homework_assignments").select("*").eq("id", assignment_id).execute()
+        if not ares.data:
+            return {"error": "Assignment not found"}
+        assignment = ares.data[0]
+        pids = assignment.get("problem_ids") or []
+        if isinstance(pids, str):
+            import json
+            pids = json.loads(pids)
+        if not pids:
+            return {"assignment": assignment, "problems": []}
+
+        pres = supabase.table("problems").select("*").in_("id", pids).execute()
+        pmap = {p["id"]: p for p in (pres.data or [])}
+        ordered = [pmap[pid] for pid in pids if pid in pmap]
+        return {"assignment": assignment, "problems": ordered}
+    except Exception as e:
+        print(f"Get homework detail error: {e}")
+        return {"error": str(e)}
+
+
+@app.get("/api/homework/progress/{assignment_id}")
+async def get_homework_progress(assignment_id: int):
+    if not supabase:
+        return {}
+    try:
+        prefix = f"hw_{assignment_id}_%"
+        res = supabase.table("student_submissions").select("*").like("question_id", prefix).execute()
+        subs = res.data or []
+
+        students = {}
+        for s in subs:
+            sid = str(s.get("student_id"))
+            st = students.setdefault(sid, {"student_id": sid, "attempts": 0, "correct": 0, "misconceptions": []})
+            st["attempts"] += 1
+            if s.get("is_correct"):
+                st["correct"] += 1
+            elif s.get("misconception_tag"):
+                st["misconceptions"].append(s.get("misconception_tag"))
+        return students
+    except Exception as e:
+        print(f"Homework progress error: {e}")
         return {}
