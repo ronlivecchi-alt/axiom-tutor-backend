@@ -888,3 +888,93 @@ async def get_homework_progress(assignment_id: int):
     except Exception as e:
         print(f"Homework progress error: {e}")
         return {}
+
+@app.get("/api/homework/student/{student_id}")
+async def get_student_homework(student_id: str):
+    if not supabase:
+        return []
+    try:
+        sid = str(student_id).strip()
+
+        # 1. Find student's class
+        sres = supabase.table("students").select("id", "class_code").eq("id", sid).execute()
+        if not sres.data:
+            try:
+                sres = supabase.table("students").select("id", "class_code").eq("id", int(sid)).execute()
+            except Exception:
+                pass
+        if not sres.data:
+            return []
+
+        raw_class = (sres.data[0].get("class_code") or "").upper()
+        class_code = raw_class.split("-")[0].strip()
+
+        # 2. Get all homework for this class
+        ares = supabase.table("homework_assignments").select("*").ilike("class_code", f"%{class_code}%").order("created_at", desc=True).execute()
+        assignments = ares.data or []
+        if not assignments:
+            return []
+
+        # 3. Get this student's homework submissions
+        subres = supabase.table("student_submissions").select("*").eq("student_id", sid).like("question_id", "hw_%").order("created_at").execute()
+        subs = subres.data or []
+
+        by_aid = {}
+        for s in subs:
+            qid = s.get("question_id") or ""
+            parts = qid.split("_")
+            if len(parts) >= 3 and parts[0] == "hw":
+                try:
+                    aid = int(parts[1])
+                except Exception:
+                    continue
+                by_aid.setdefault(aid, []).append(s)
+
+        results = []
+        for a in assignments:
+            aid = a.get("id")
+            pids = a.get("problem_ids") or []
+            if isinstance(pids, str):
+                import json as _json
+                try:
+                    pids = _json.loads(pids)
+                except Exception:
+                    pids = []
+            total = len(pids)
+            asubs = by_aid.get(aid, [])
+
+            answered_pids = set()
+            correct_pids = set()
+            last_ts = None
+
+            for s in asubs:
+                qid = s.get("question_id") or ""
+                p_id = qid.split("_", 2)[2] if qid.count("_") >= 2 else qid
+                answered_pids.add(p_id)
+                if s.get("is_correct"):
+                    correct_pids.add(p_id)
+                ts = s.get("created_at")
+                if ts and (last_ts is None or ts > last_ts):
+                    last_ts = ts
+
+            is_completed = total > 0 and len(answered_pids) >= total
+            correct_count = len(correct_pids)
+            pct = round((correct_count / total) * 100) if total > 0 else 0
+
+            results.append({
+                "assignment_id": aid,
+                "title": a.get("title") or "Homework",
+                "unit": a.get("topic") or "",
+                "date_assigned": a.get("created_at"),
+                "completed_at": last_ts if is_completed else None,
+                "last_activity": last_ts,
+                "total_problems": total,
+                "answered_problems": len(answered_pids),
+                "correct_problems": correct_count,
+                "score_pct": pct,
+                "status": "Completed" if is_completed else ("In Progress" if len(answered_pids) > 0 else "Not Started")
+            })
+        return results
+    except Exception as e:
+        print(f"Student homework report error: {e}")
+        return []
