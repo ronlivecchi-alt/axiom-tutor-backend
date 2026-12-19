@@ -333,7 +333,8 @@ async def get_class_roster():
     except Exception as e:
         print(f"Roster Fetch Error: {e}")
         return []        
-        class GenerateRequest(BaseModel):
+
+class GenerateRequest(BaseModel):
     topic: str
     criteria_focus: str = "Auto"
     unit_name: str = ""
