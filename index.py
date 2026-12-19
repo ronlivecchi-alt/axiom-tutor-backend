@@ -333,9 +333,13 @@ async def get_class_roster():
     except Exception as e:
         print(f"Roster Fetch Error: {e}")
         return []        
-class GenerateRequest(BaseModel):
+        class GenerateRequest(BaseModel):
     topic: str
-    criteria_focus: str = "Auto" 
+    criteria_focus: str = "Auto"
+    unit_name: str = ""
+    objectives: str = ""
+    class_name: str = ""
+
 
 @app.post("/api/generate-problem")
 async def generate_problem(req: GenerateRequest):
@@ -343,85 +347,98 @@ async def generate_problem(req: GenerateRequest):
         return {"error": "Services not ready"}
 
     try:
-        # 1. Fetch the specific topic from your Supabase curriculum table
         clean_topic = req.topic.strip() if req.topic else ""
+        clean_unit = req.unit_name.strip() if req.unit_name else ""
+
+        # 1. Fetch matching curriculum rows for this topic
         response = supabase.table("curriculum").select("*").eq("topic", clean_topic).execute()
-        
         if not response.data:
             return {"error": "Topic not found in curriculum. Check your Supabase table."}
-        
-        curriculum_data = response.data[0]
 
-        # 2. Safely get the data
-        unit_name = curriculum_data.get('unit_name', 'MYP 1 Math')
-        topic = curriculum_data.get('topic', req.topic)
-        objectives = curriculum_data.get('objectives', 'Understand the core concepts.')
-        example_problem = curriculum_data.get('example_problem', 'No example provided.')
-        criteria_focus = req.criteria_focus if hasattr(req, 'criteria_focus') else "Auto"
+        rows = response.data
+        curriculum_data = None
 
-        # 3. Build the prompt
-        custom_content = curriculum_data.get('content', '')
-        context_text = f"Here is the exact textbook content to base the problem on:\n{custom_content}" if custom_content else ""
+        # Prefer exact unit_name match first
+        if clean_unit:
+            for r in rows:
+                if (r.get("unit_name") or "").strip().lower() == clean_unit.lower():
+                    curriculum_data = r
+                    break
 
-        prompt = f"""You are an expert IB MYP 1 mathematics teacher.
-I need a new practice problem for my students based on the following curriculum:
+        # Fallback: match class code inside unit_name (e.g., MYP3)
+        if not curriculum_data and req.class_name:
+            cls = req.class_name.upper().split("-")[0].strip()
+            for r in rows:
+                if cls in (r.get("unit_name") or "").upper():
+                    curriculum_data = r
+                    break
+
+        # Final fallback: first row
+        if not curriculum_data:
+            curriculum_data = rows[0]
+
+        # 2. Prefer values from the request (what the teacher selected), fallback to DB row
+        unit_name = req.unit_name or curriculum_data.get("unit_name", "MYP Math")
+        topic = curriculum_data.get("topic", req.topic)
+        objectives = req.objectives or curriculum_data.get("objectives", "Understand the core concepts.")
+        example_problem = curriculum_data.get("example_problem", "No example provided.")
+        criteria_focus = req.criteria_focus or "Auto"
+        class_label = req.class_name or "IB MYP"
+
+        custom_content = curriculum_data.get("content", "") or ""
+        context_text = (
+            f"Here is the exact textbook content to base the problem on:\n{custom_content}"
+            if custom_content else ""
+        )
+
+        # 3. Build the full prompt
+        prompt = f"""You are an expert {class_label} mathematics teacher.
+Create ONE new practice problem for students strictly aligned to this curriculum row:
 
 Unit: {unit_name}
 Topic: {topic}
 Learning Objectives: {objectives}
 Example Problem: {example_problem}
+Criteria Focus: {criteria_focus}
 
 {context_text}
 
-CRITERIA INSTRUCTION:
-The requested focus is: {criteria_focus}.
-- If Criterion A: Generate a standard, single-part math problem.
-- If Criterion B (Investigating Patterns): Generate a multi-part question (Part a, b, c) that guides the student to discover a pattern.
-- If Criterion C (Communicating): The problem should ask the student to explain their reasoning.
-- If Criterion D (Real-world): Apply the math to a real-world scenario.
-
-CRITICAL RULES:
-1. If generating a multi-part question (Criterion B), you MUST put the actual questions for the student to answer inside the "parts" array (e.g., ["Part a: Find the next two terms.", "Part b: Write the general rule.", "Part c: Find the 50th term."]).
-2. Do NOT put the questions inside the "worked_example". The worked_example must ONLY contain the step-by-step solution to the problem.
-3. The "description" should be a brief 1-sentence introduction to the problem.
-
-Respond ONLY with valid JSON. Do not use markdown formatting, do not use code blocks, do not add any text before or after the JSON.
-The JSON must have exactly these keys:
-{{
-  "question_title": "A short title",
-  "equation": "The main math expression in LaTeX format",
-  "description": "A short 1-sentence instruction for the student.",
-  "correct_answer": "The final exact correct answer.",
-  "worked_example": ["Step 1: ...", "Step 2: ...", "Answer: ..."],
-  "criteria": "You MUST output exactly one of these strings: 'Criterion A', 'Criterion B', 'Criterion C', or 'Criterion D'. Do not output anything else in this field.",
-  "parts": ["Part a: ...", "Part b: ...", "Part c: ..."] // If Criterion B, you MUST populate this array with the student questions. Do NOT put the questions in the description.",
-}}
+Requirements:
+- Do NOT pull concepts from a different class or unit. Stay strictly on the topic and objectives above.
+- Return ONLY valid JSON with these keys:
+  "question_title": short title,
+  "equation": the main equation/expression in LaTeX without surrounding $$,
+  "description": 1-2 sentence problem statement,
+  "correct_answer": concise exact answer string,
+  "worked_example": array of 3-5 short step-by-step strings,
+  "criteria": the IB criterion string (e.g., "Criterion A" or "Criterion A & C"),
+  "parts": array of optional sub-question strings (empty array if none).
 """
-        # 4. Call Gemini
-        ai_response = gemini_client.models.generate_content(
+        response = gemini_client.models.generate_content(
             model=GEMINI_MODEL,
-            contents=prompt
+            contents=prompt,
         )
-        text = ai_response.text.strip()
+        raw = response.text.strip()
 
-        # 5. Robustly strip markdown blocks if Gemini ignores instructions
-        if "```json" in text:
-            text = text.split("```json")[1].split("```")[0].strip()
-        elif "```" in text:
-            text = text.split("```")[1].split("```")[0].strip()
+        # Strip markdown code fences if Gemini wraps JSON
+        if raw.startswith("```"):
+            raw = raw.strip("`")
+            if raw.lower().startswith("json"):
+                raw = raw[4:].strip()
 
-        # 6. Parse the JSON safely
-        import json
-        try:
-            new_problem = json.loads(text)
-        except Exception as json_err:
-            print(f"RAW GEMINI TEXT: {text}")
-            raise Exception(f"JSON parsing failed. Gemini output: {text[:100]}...")
-
-        return new_problem
+        data = json.loads(raw)
+        return {
+            "question_title": data.get("question_title", "Generated Problem"),
+            "equation": data.get("equation", ""),
+            "description": data.get("description", ""),
+            "correct_answer": str(data.get("correct_answer", "")),
+            "worked_example": data.get("worked_example", []),
+            "criteria": data.get("criteria", "Criterion A"),
+            "parts": data.get("parts", []),
+        }
 
     except Exception as e:
-        print(f"Generation error: {e}")
+        print(f"Error generating problem: {e}")
         return {"error": str(e)}
         
 @app.post("/api/upload-material")
